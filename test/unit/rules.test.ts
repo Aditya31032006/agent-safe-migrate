@@ -47,6 +47,36 @@ describe('MG001: create-index-not-concurrent', () => {
     const violations = createIndexNotConcurrent.check(stmts, ctx);
     expect(violations.length).toBeGreaterThan(0);
   });
+
+  it.each([
+    'CREATE TABLE users (email text); CREATE INDEX idx_email ON users (email);',
+    [
+      'CREATE TABLE app."Users" (email text, id int);',
+      'CREATE TABLE app.other (id int);',
+      'CREATE INDEX idx_id ON app."Users" (id);',
+      'CREATE UNIQUE INDEX idx_email ON app."Users" (email);',
+    ].join(' '),
+  ])('should allow an index on a table just created in the migration: %s', async (sql) => {
+    const statements = await parseSql(sql);
+    expect(createIndexNotConcurrent.check(statements, { ...defaultContext, fullSql: sql })).toEqual([]);
+  });
+
+  it.each([
+    'CREATE INDEX idx_email ON users (email); CREATE TABLE users (email text);',
+    'CREATE TABLE app.users (email text); CREATE INDEX idx_email ON public.users (email);',
+    'CREATE TABLE app.users (email text); CREATE INDEX idx_email ON users (email);',
+    'CREATE TABLE "Users" (email text); CREATE INDEX idx_email ON users (email);',
+    'CREATE TABLE IF NOT EXISTS users (email text); CREATE INDEX idx_email ON users (email);',
+    'CREATE TABLE users (email text); SET search_path TO other; CREATE INDEX idx_email ON users (email);',
+    'BEGIN; CREATE TABLE users (email text); ROLLBACK; CREATE INDEX idx_email ON users (email);',
+    'BEGIN; CREATE TABLE users (email text); COMMIT; CREATE INDEX idx_email ON users (email);',
+    'CREATE TEMP TABLE users (email text); DROP TABLE users; CREATE INDEX idx_email ON users (email);',
+  ])('should retain the warning when the index target may predate the migration: %s', async (sql) => {
+    const statements = await parseSql(sql);
+    const violations = createIndexNotConcurrent.check(statements, { ...defaultContext, fullSql: sql });
+    expect(violations).toHaveLength(1);
+    expect(violations[0].ruleId).toBe('MG001');
+  });
 });
 
 // ─── MG002: ALTER COLUMN TYPE ───────────────────────────────────────
