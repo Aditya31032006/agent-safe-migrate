@@ -21,6 +21,11 @@ Every example and output in this guide is produced by running `mgcheck` against 
 
 ## 1. The Non-Concurrent Index Trap (`MG001`)
 
+If a migration creates a table and then indexes it in the same run of
+`CREATE TABLE` and `CREATE INDEX` statements, MG001 allows a regular index
+on that new table. The table reference must match, including any schema.
+`CREATE TABLE IF NOT EXISTS` does not establish that the table is new.
+
 ### The Scenario
 You ask Cursor or Claude Code: *"Users are searching by email frequently. Please add an index to speed up lookups."*
 

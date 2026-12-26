@@ -1,6 +1,17 @@
 import type { Rule, ParsedStatement, RuleViolation, RuleContext } from './types.js';
 import { getStmtType, getStmtNode, sqlMatches } from './types.js';
 
+type RelationName = {
+  catalogname?: string;
+  schemaname?: string;
+  relname?: string;
+};
+
+function relationKey(relation: RelationName | undefined): string | undefined {
+  if (!relation?.relname) return undefined;
+  return JSON.stringify([relation.catalogname, relation.schemaname, relation.relname]);
+}
+
 /**
  * MG001: CREATE INDEX without CONCURRENTLY
  *
@@ -17,19 +28,29 @@ export const createIndexNotConcurrent: Rule = {
 
   check(statements: ParsedStatement[], _context: RuleContext): RuleViolation[] {
     const violations: RuleViolation[] = [];
+    const newTables = new Set<string>();
 
     for (const stmt of statements) {
+      const type = getStmtType(stmt.ast);
+      const node = getStmtNode(stmt.ast);
+
+      if (type === 'CreateStmt') {
+        const target = relationKey(node?.relation);
+        if (target && !node.if_not_exists) newTables.add(target);
+        continue;
+      }
+
       let isViolation = false;
 
-      if (stmt.ast) {
-        const type = getStmtType(stmt.ast);
-        if (type === 'IndexStmt') {
-          const node = getStmtNode(stmt.ast);
-          if (node && !node.concurrent) {
-            isViolation = true;
-          }
-        }
+      if (type === 'IndexStmt') {
+        const target = relationKey(node?.relation);
+        isViolation = Boolean(node && !node.concurrent && (!target || !newTables.has(target)));
       } else {
+        // Other statements may change relation resolution or end the current transaction.
+        newTables.clear();
+      }
+
+      if (!stmt.ast) {
         // Regex fallback
         const pattern = /CREATE\s+INDEX\b(?!\s+CONCURRENTLY)/i;
         const uniquePattern = /CREATE\s+UNIQUE\s+INDEX\b(?!\s+CONCURRENTLY)/i;
