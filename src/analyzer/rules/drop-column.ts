@@ -2,6 +2,13 @@ import type { Rule, ParsedStatement, RuleViolation, RuleContext } from './types.
 import { getStmtType, getStmtNode, sqlMatches } from './types.js';
 
 /**
+ * COLUMN is optional in DROP [COLUMN]. Without it, skip DROP CONSTRAINT and
+ * the ALTER COLUMN ... DROP forms, which don't delete the column.
+ */
+const DROP_COLUMN =
+  /\bALTER\s+TABLE\b.*\bDROP\s+(?:COLUMN\b|(?!(?:CONSTRAINT|DEFAULT|EXPRESSION|IDENTITY)\b|NOT\s+NULL\b)\S)/i;
+
+/**
  * MG005: DROP COLUMN
  *
  * Dropping a column is a destructive, irreversible operation that
@@ -37,7 +44,7 @@ export const dropColumn: Rule = {
           }
         }
       } else {
-        if (sqlMatches(stmt.raw, /ALTER\s+TABLE\b.*\bDROP\s+COLUMN\b/i)) {
+        if (sqlMatches(stmt.raw, DROP_COLUMN)) {
           isViolation = true;
         }
       }
