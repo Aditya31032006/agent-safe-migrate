@@ -15,13 +15,16 @@ import { dropSchema } from '../../src/analyzer/rules/drop-schema.js';
 import { dropDatabase } from '../../src/analyzer/rules/drop-database.js';
 import { unparseableSql } from '../../src/analyzer/rules/unparseable-sql.js';
 import { DESTRUCTIVE_RULE_IDS } from '../../src/analyzer/rules/index.js';
-import type { RuleContext } from '../../src/analyzer/rules/types.js';
+import type { ParsedStatement, RuleContext } from '../../src/analyzer/rules/types.js';
 
 const defaultContext: RuleContext = {
   hasDownMigration: true,
   format: 'raw-sql',
   fullSql: '',
 };
+
+/** A statement the parser couldn't read, so rules fall back to text matching. */
+const withoutAst = (raw: string): ParsedStatement[] => [{ raw, line: 1, ast: null }];
 
 // ─── MG001: CREATE INDEX without CONCURRENTLY ───────────────────────
 
@@ -92,6 +95,24 @@ describe('MG003: add-column-not-null-no-default', () => {
     const violations = addColumnNotNullNoDefault.check(stmts, { ...defaultContext, fullSql: sql });
     expect(violations.length).toBe(0);
   });
+
+  it.each([
+    'ALTER TABLE users ADD COLUMN bio TEXT NOT NULL;',
+    'ALTER TABLE users ADD bio TEXT NOT NULL;',
+    'ALTER TABLE users ADD "bio" TEXT NOT NULL;',
+    'ALTER TABLE users\n  ADD bio TEXT NOT NULL;',
+  ])('should flag without an AST: %s', (sql) => {
+    expect(addColumnNotNullNoDefault.check(withoutAst(sql), defaultContext).length).toBe(1);
+  });
+
+  it.each([
+    'ALTER TABLE users ADD bio TEXT;',
+    'ALTER TABLE users ADD bio TEXT NOT NULL DEFAULT \'\';',
+    'ALTER TABLE users ADD CONSTRAINT bio_set CHECK (bio IS NOT NULL) NOT VALID;',
+    'ALTER TABLE users ADD CHECK (bio IS NOT NULL);',
+  ])('should NOT flag without an AST: %s', (sql) => {
+    expect(addColumnNotNullNoDefault.check(withoutAst(sql), defaultContext).length).toBe(0);
+  });
 });
 
 // ─── MG004: ADD CONSTRAINT without NOT VALID ────────────────────────
@@ -131,6 +152,26 @@ describe('MG005: drop-column', () => {
     const violations = dropColumn.check(stmts, { ...defaultContext, fullSql: sql });
     expect(violations.length).toBe(0);
   });
+
+  it.each([
+    'ALTER TABLE users DROP COLUMN bio;',
+    'ALTER TABLE users DROP bio;',
+    'ALTER TABLE users DROP "bio";',
+    'ALTER TABLE users DROP IF EXISTS bio;',
+    'ALTER TABLE users DROP CONSTRAINT bio_set, DROP bio;',
+  ])('should flag without an AST: %s', (sql) => {
+    expect(dropColumn.check(withoutAst(sql), defaultContext).length).toBe(1);
+  });
+
+  it.each([
+    'ALTER TABLE users DROP CONSTRAINT bio_set;',
+    'ALTER TABLE users ALTER COLUMN bio DROP NOT NULL;',
+    'ALTER TABLE users ALTER bio DROP DEFAULT;',
+    'ALTER TABLE users ALTER id DROP IDENTITY IF EXISTS;',
+    'ALTER TABLE users ALTER total DROP EXPRESSION;',
+  ])('should NOT flag without an AST: %s', (sql) => {
+    expect(dropColumn.check(withoutAst(sql), defaultContext).length).toBe(0);
+  });
 });
 
 // ─── MG006: DROP TABLE ──────────────────────────────────────────────
@@ -169,6 +210,21 @@ describe('MG007: rename-column', () => {
     expect(violations.length).toBeGreaterThan(0);
     expect(violations[0].ruleId).toBe('MG007');
     expect(violations[0].severity).toBe('warning');
+  });
+
+  it.each([
+    'ALTER TABLE users RENAME COLUMN bio TO biography;',
+    'ALTER TABLE users RENAME bio TO biography;',
+    'ALTER TABLE users RENAME "my bio" TO biography;',
+  ])('should flag without an AST: %s', (sql) => {
+    expect(renameColumn.check(withoutAst(sql), defaultContext).length).toBe(1);
+  });
+
+  it.each([
+    'ALTER TABLE users RENAME TO accounts;',
+    'ALTER TABLE users RENAME CONSTRAINT bio_set TO bio_present;',
+  ])('should NOT flag without an AST: %s', (sql) => {
+    expect(renameColumn.check(withoutAst(sql), defaultContext).length).toBe(0);
   });
 });
 

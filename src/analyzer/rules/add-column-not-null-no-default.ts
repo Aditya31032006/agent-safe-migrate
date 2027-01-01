@@ -2,6 +2,14 @@ import type { Rule, ParsedStatement, RuleViolation, RuleContext } from './types.
 import { getStmtType, getStmtNode, sqlMatches } from './types.js';
 
 /**
+ * COLUMN is optional in ADD [COLUMN]. Without it, skip table constraints and
+ * ADD GENERATED, whose text can contain NOT NULL without adding a column.
+ */
+const ADD_COLUMN_NOT_NULL = /\bADD\s+COLUMN\b.*\bNOT\s+NULL\b/i;
+const ADD_BARE_COLUMN_NOT_NULL =
+  /\bALTER\s+TABLE\b[\s\S]*\bADD\s+(?!(?:CONSTRAINT|CHECK|UNIQUE|PRIMARY|FOREIGN)\b|EXCLUDE\s*(?:USING\b|\()|GENERATED\s+(?:ALWAYS|BY)\b)\S.*\bNOT\s+NULL\b/i;
+
+/**
  * MG003: ADD COLUMN ... NOT NULL without DEFAULT
  *
  * Adding a NOT NULL column without a DEFAULT requires PostgreSQL to rewrite
@@ -55,9 +63,10 @@ export const addColumnNotNullNoDefault: Rule = {
           }
         }
       } else {
-        // Regex fallback: match ADD COLUMN with NOT NULL but no DEFAULT
+        // Regex fallback: match ADD [COLUMN] with NOT NULL but no DEFAULT
         if (
-          sqlMatches(stmt.raw, /ADD\s+COLUMN\b.*\bNOT\s+NULL\b/i) &&
+          (sqlMatches(stmt.raw, ADD_COLUMN_NOT_NULL) ||
+            sqlMatches(stmt.raw, ADD_BARE_COLUMN_NOT_NULL)) &&
           !sqlMatches(stmt.raw, /\bDEFAULT\b/i)
         ) {
           isViolation = true;

@@ -2,6 +2,13 @@ import type { Rule, ParsedStatement, RuleViolation, RuleContext } from './types.
 import { getStmtType, getStmtNode, sqlMatches } from './types.js';
 
 /**
+ * COLUMN is optional in RENAME [COLUMN]. Requiring "<name> TO" keeps
+ * RENAME TO (table) and RENAME CONSTRAINT from matching.
+ */
+const RENAME_COLUMN =
+  /\bALTER\s+TABLE\b.*\bRENAME\s+(?:COLUMN\b|(?:"[^"]+"|[^\s"]+)\s+TO\b)/i;
+
+/**
  * MG007: RENAME COLUMN
  *
  * Renaming a column is a breaking change for zero-downtime deployments.
@@ -33,7 +40,7 @@ export const renameColumn: Rule = {
           }
         }
       } else {
-        if (sqlMatches(stmt.raw, /ALTER\s+TABLE\b.*\bRENAME\s+COLUMN\b/i)) {
+        if (sqlMatches(stmt.raw, RENAME_COLUMN)) {
           isViolation = true;
         }
       }
